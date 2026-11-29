@@ -54,4 +54,14 @@ describe("reportFilename", () => {
 		expect(reportFilename("   ")).toBe("study-evaluation.docx");
 		expect(reportFilename(null)).toBe("study-evaluation.docx");
 	});
+
+	it("trims leading and trailing separators, however long the run", () => {
+		expect(reportFilename("--- Drug -- X ---")).toBe("drug-x.docx");
+		expect(reportFilename(`${"-".repeat(100_000)}a${"-".repeat(100_000)}b!!`)).toBe("a-b.docx");
+		expect(reportFilename("-".repeat(100_000))).toBe("study-evaluation.docx");
+	});
+
+	it("caps the slug at 60 characters", () => {
+		expect(reportFilename("a".repeat(100))).toBe(`${"a".repeat(60)}.docx`);
+	});
 });

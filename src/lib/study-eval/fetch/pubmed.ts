@@ -34,9 +34,10 @@ function xmlTexts(xml: string, tag: string): string[] {
 			.replace(/<[^>]+>/g, " ") // strip nested tags (e.g. <i>, <sup>)
 			.replace(/&lt;/g, "<")
 			.replace(/&gt;/g, ">")
-			.replace(/&amp;/g, "&")
 			.replace(/&quot;/g, '"')
 			.replace(/&#x?\w+;/g, " ")
+			// Last, so the "&" it produces can't start another entity ("&amp;lt;" stays "&lt;").
+			.replace(/&amp;/g, "&")
 			.replace(/\s+/g, " ")
 			.trim();
 		if (inner) out.push(inner);

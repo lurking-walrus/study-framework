@@ -264,7 +264,9 @@ export function reportFilename(title: string | null): string {
 	const base = (title?.trim() || "study-evaluation")
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "")
+		// The line above collapses every run to one "-", so at most one needs trimming per end.
+		// Don't use "-+$" here: it backtracks quadratically on long dash runs.
+		.replace(/^-|-$/g, "")
 		.slice(0, 60);
 	return `${base || "study-evaluation"}.docx`;
 }
