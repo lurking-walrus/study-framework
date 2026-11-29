@@ -2,6 +2,17 @@
 
 const optionalSecret = (name: string) => new sst.Secret(name, "");
 
+/**
+ * Custom domain (study.uresu.com, with study.uresu.app redirecting to it), off
+ * until cutover. Both names are Cloudflare Worker custom domains today, and
+ * Cloudflare refuses a CNAME on a name a Worker holds, so a deploy that tried
+ * to create the records would fail or take the hostnames down. Set
+ * EDGE_CUSTOM_DOMAIN=true (CI: repo variable AWS_EDGE_DNS_CUTOVER) only after
+ * the Worker's custom domains are removed, and leave it set: dropping it
+ * would delete the records and the Cloudflare provider.
+ */
+const customDomain = process.env.EDGE_CUSTOM_DOMAIN === "true";
+
 export default $config({
 	app(input) {
 		return {
@@ -13,6 +24,10 @@ export default $config({
 				aws: {
 					region: "us-west-2",
 				},
+				// DNS stays on Cloudflare. Needs CLOUDFLARE_API_TOKEN (CI feeds it from
+				// the org secret CLOUDFLARE_DNS_API_TOKEN) and, for the per-zone lookup
+				// below, CLOUDFLARE_DEFAULT_ACCOUNT_ID.
+				...(customDomain ? { cloudflare: "6.19.0" } : {}),
 			},
 		};
 	},
@@ -41,6 +56,18 @@ export default $config({
 		const anthropicApiKey = optionalSecret("AnthropicApiKey");
 
 		const web = new sst.aws.Nextjs("Web", {
+			// No `zone`: the two names live in different Cloudflare zones
+			// (uresu.com, uresu.app), so the adapter looks each one up. SST also
+			// creates the us-east-1 ACM certificate and CAA records for amazonaws.com
+			// at each zone apex.
+			domain:
+				customDomain && $app.stage === "production"
+					? {
+							name: "study.uresu.com",
+							redirects: ["study.uresu.app"],
+							dns: sst.cloudflare.dns(),
+						}
+					: undefined,
 			environment: {
 				DATABASE_URL: databaseUrl.value,
 				BETTER_AUTH_SECRET: betterAuthSecret.value,

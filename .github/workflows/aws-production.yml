@@ -57,6 +57,13 @@ jobs:
 
       - name: Preview production infrastructure
         if: inputs.operation == 'diff'
+        env:
+          # DNS-edit-only org secret, mapped onto the name SST's Cloudflare
+          # provider reads. Unused while AWS_EDGE_DNS_CUTOVER is unset.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_API_TOKEN }}
+          CLOUDFLARE_DEFAULT_ACCOUNT_ID: ${{ vars.CLOUDFLARE_DEFAULT_ACCOUNT_ID }}
+          # Unset (or anything but 'true'): sst.config.ts adds no custom domain.
+          EDGE_CUSTOM_DOMAIN: ${{ vars.AWS_EDGE_DNS_CUTOVER }}
         run: pnpm aws:diff
 
       # Migrations run as their own step, before `sst deploy`/`sst diff` ever
@@ -74,6 +81,13 @@ jobs:
 
       - name: Deploy production
         if: inputs.operation == 'deploy'
+        env:
+          # DNS-edit-only org secret, mapped onto the name SST's Cloudflare
+          # provider reads. Unused while AWS_EDGE_DNS_CUTOVER is unset.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_API_TOKEN }}
+          CLOUDFLARE_DEFAULT_ACCOUNT_ID: ${{ vars.CLOUDFLARE_DEFAULT_ACCOUNT_ID }}
+          # Unset (or anything but 'true'): sst.config.ts adds no custom domain.
+          EDGE_CUSTOM_DOMAIN: ${{ vars.AWS_EDGE_DNS_CUTOVER }}
         run: pnpm aws:deploy
 
       # ---- AWS edge (CloudFront), only when AWS_EDGE_ENABLED == 'true' --------
