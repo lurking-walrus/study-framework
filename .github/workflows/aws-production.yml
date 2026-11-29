@@ -75,3 +75,92 @@ jobs:
       - name: Deploy production
         if: inputs.operation == 'deploy'
         run: pnpm aws:deploy
+
+      # ---- AWS edge (CloudFront), only when AWS_EDGE_ENABLED == 'true' --------
+      # Unset or anything else: none of the steps below run and this workflow
+      # is exactly what it was. infra/edge replaces the `crapstudy-edge`
+      # Cloudflare Worker (Lurking-Walrus/.github-private
+      # docs/CDN-DELIVERY-OPTIONS.md, 2026-11-29 record). Not routed through
+      # the infra money gate: the gate cannot run the app-edge module yet (no
+      # Cloudflare credential input, unpriced resource types), so `deploy`
+      # applies directly as the deploy role, after printing the plan; `diff`
+      # only plans.
+      #
+      # These run after `sst deploy` because that is what builds
+      # .open-next/assets, so the new server code can serve HTML for a few
+      # seconds before this bucket has the new build's chunks. Old chunks stay
+      # (no --delete on _next/static), and the Worker or the previous edge
+      # keeps serving until the hostnames move.
+      - name: Setup OpenTofu
+        if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation != 'verify'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.12.5
+          tofu_wrapper: false
+
+      # .github-private is private and infra/edge pins its app-edge module by
+      # commit, so `tofu init` needs read access to it. Needs the org's
+      # automation GitHub App (AUTOMATION_APP_CLIENT_ID,
+      # AUTOMATION_APP_PRIVATE_KEY).
+      - name: Create a read token for .github-private
+        id: module-token
+        if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation != 'verify'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          owner: lurking-walrus
+          repositories: .github-private
+          permission-contents: read
+
+      - name: Plan, and on deploy apply, the edge (infra/edge)
+        if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation != 'verify'
+        working-directory: infra/edge
+        env:
+          OPERATION: ${{ inputs.operation }}
+          # Rewrite github.com URLs for this step only, so the App token never
+          # reaches ~/.gitconfig (self-hosted runners share HOME).
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.module-token.outputs.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+          # The org secret, DNS:Edit only, mapped onto the name the provider
+          # reads. Never a repo-level, Worker-capable CLOUDFLARE_API_TOKEN.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_API_TOKEN }}
+          TF_VAR_cloudflare_zone_id_uresu_com: ${{ vars.CLOUDFLARE_ZONE_ID_URESU_COM }}
+          TF_VAR_cloudflare_zone_id_uresu_app: ${{ vars.CLOUDFLARE_ZONE_ID_URESU_APP }}
+          # Unset (or anything but 'true') keeps the hostnames on the Worker.
+          TF_VAR_dns_cutover: ${{ vars.AWS_EDGE_DNS_CUTOVER == 'true' }}
+        run: |
+          tofu init -input=false
+          tofu plan -input=false -out=tfplan
+          if [ "$OPERATION" = deploy ]; then
+            tofu apply -input=false tfplan
+          fi
+
+      # Hashed build output first: a year, immutable, and no --delete (a page
+      # still open in a browser may ask for the previous build's chunks). Then
+      # everything else (favicon.ico), short-lived, with --delete; --delete
+      # never reaches _next/static because that prefix is excluded.
+      - name: Sync .open-next/assets to the edge bucket
+        if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation == 'deploy'
+        run: |
+          bucket="$(tofu -chdir=infra/edge output -raw assets_bucket_name)"
+          aws s3 sync .open-next/assets "s3://${bucket}" --only-show-errors \
+            --exclude '*' --include '_next/static/*' \
+            --cache-control 'public, max-age=31536000, immutable'
+          aws s3 sync .open-next/assets "s3://${bucket}" --only-show-errors \
+            --exclude '_next/static/*' --delete \
+            --cache-control 'public, max-age=0, s-maxage=300, must-revalidate'
+
+      # Everything CloudFront serves from S3 except _next/static (hashed, so
+      # never stale). The default behavior (Lambda) self-expires within a
+      # second, so it needs no invalidation.
+      - name: Invalidate the edge's non-static asset paths
+        if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation == 'deploy'
+        run: |
+          dist="$(tofu -chdir=infra/edge output -raw distribution_id)"
+          mapfile -t paths < <(tofu -chdir=infra/edge output -json asset_path_patterns \
+            | jq -r '.[] | select(. != "/_next/static/*")')
+          if [ "${#paths[@]}" -gt 0 ]; then
+            aws cloudfront create-invalidation --distribution-id "$dist" --paths "${paths[@]}"
+          fi
