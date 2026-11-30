@@ -46,7 +46,11 @@ export default $config({
 
 		const databaseUrl = new sst.Secret("DatabaseUrl");
 		const betterAuthSecret = new sst.Secret("BetterAuthSecret");
+		// Non-production stages still read the AppUrl secret (default localhost).
+		// Production is pinned to the org-standard app host, so a stale secret
+		// (the old crapstudy.com value) can never reach a production build.
 		const appUrl = new sst.Secret("AppUrl", "http://localhost:3000");
+		const publicAppUrl = $app.stage === "production" ? "https://study.uresu.com" : appUrl.value;
 		const googleClientId = optionalSecret("GoogleClientId");
 		const googleClientSecret = optionalSecret("GoogleClientSecret");
 		const appleClientId = optionalSecret("AppleClientId");
@@ -94,7 +98,7 @@ export default $config({
 				AI_FREE_EVALS_PER_MONTH: "3",
 				AI_PRO_EVALS_PER_MONTH: "100",
 				AI_GLOBAL_MONTHLY_TOKEN_CAP: "1000000",
-				NEXT_PUBLIC_APP_URL: appUrl.value,
+				NEXT_PUBLIC_APP_URL: publicAppUrl,
 				NEXT_PUBLIC_GOOGLE_ENABLED: "false",
 				NEXT_PUBLIC_APPLE_ENABLED: "false",
 				NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: stripePublishableKey.value,
