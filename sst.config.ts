@@ -32,14 +32,17 @@ export default $config({
 		};
 	},
 	async run() {
-		// NOTE: gestplate's config applies a permissions boundary here
-		// (arn:aws:iam::915275040938:policy/applications-workload-boundary).
-		// That policy lives in the Secondary account (915275040938), not in
-		// Lurking Walrus (410536315347) where this app deploys — the boundary
-		// does not exist in this account, so applying it would break every
-		// IAM role SST creates. It is deliberately omitted here. Reintroduce a
-		// $transform(aws.iam.Role, ...) boundary once an equivalent policy
-		// exists in the Lurking Walrus (410536315347) account.
+		// Every IAM role SST creates (server, image optimizer, revalidation,
+		// edge) carries the account's workload boundary, so a runtime role can
+		// never use IAM, Organizations, SSO or billing APIs even if its own
+		// policy is widened. The boundary lives in Lurking Walrus
+		// (410536315347), where this app deploys. It is also what the scoped
+		// replacement for crapstudy-github-deploy's AdministratorAccess requires
+		// before it can create roles (Lurking-Walrus/.github-private#31,
+		// docs/AWS-SST-PERMISSIONS-BOUNDARY.md there).
+		$transform(aws.iam.Role, (args) => {
+			args.permissionsBoundary = "arn:aws:iam::410536315347:policy/applications-workload-boundary";
+		});
 
 		const databaseUrl = new sst.Secret("DatabaseUrl");
 		const betterAuthSecret = new sst.Secret("BetterAuthSecret");
