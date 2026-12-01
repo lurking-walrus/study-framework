@@ -18,5 +18,4 @@ jobs:
   auto-merge:
     uses: lurking-walrus/gh-automation/.github/workflows/auto-merge.yml@12a3b8b71e4897550e5d00768e0d80db7644e2e4 # main 2026-11-29 (automation App)
     secrets:
-      AUTOMERGE_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
       AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
