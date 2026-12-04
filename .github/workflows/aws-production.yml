@@ -124,7 +124,7 @@ jobs:
           client-id: ${{ vars.AUTOMATION_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
           owner: lurking-walrus
-          repositories: .github-private
+          repositories: gh-automation-private
           permission-contents: read
 
       - name: Plan, and on deploy apply, the edge (infra/edge)
