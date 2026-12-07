@@ -41,7 +41,7 @@
 		"better-auth": "^1.7.28",
 		"docx": "^9.16.2",
 		"drizzle-orm": "^0.45.4",
-		"next": "16.4.6",
+		"next": "16.5.0",
 		"next-safe-action": "^8.7.4",
 		"pg": "^8.23.1",
 		"react": "19.3.1",
