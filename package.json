@@ -34,7 +34,7 @@
 		"aws:deploy": "sst deploy --stage production"
 	},
 	"dependencies": {
-		"@anthropic-ai/sdk": "^1.14.0",
+		"@anthropic-ai/sdk": "^1.17.0",
 		"@aws-sdk/client-sesv2": "^3.1178.0",
 		"@neondatabase/serverless": "^1.2.1",
 		"@t3-oss/env-nextjs": "^0.13.11",
