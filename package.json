@@ -36,7 +36,7 @@
 	"dependencies": {
 		"@anthropic-ai/sdk": "^1.14.0",
 		"@aws-sdk/client-sesv2": "^3.1178.0",
-		"@neondatabase/serverless": "^1.2.1",
+		"@neondatabase/serverless": "^1.2.2",
 		"@t3-oss/env-nextjs": "^0.13.11",
 		"better-auth": "^1.7.28",
 		"docx": "^9.16.2",
