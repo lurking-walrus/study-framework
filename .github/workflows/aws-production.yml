@@ -73,11 +73,124 @@ jobs:
       # supposed to write to the database. Keeping migrations here, gated on
       # `operation == 'deploy'` only, is the lesson gestplate's aws-staging.yml
       # encodes: never attach migrations to the SST build.
+      # The production database URL comes from Neon at deploy time
+      # (lurking-walrus/infra#21), so nobody has to paste a connection string
+      # into an environment secret. A non-empty DATABASE_URL secret still wins.
+      # Otherwise the org secret NEON_API_KEY finds the Neon project (repo
+      # variable NEON_PROJECT_ID, or a project named for this app), its default
+      # branch and its one database, and asks Neon for a pooled connection
+      # string. The URL is masked before anything else touches it and only ever
+      # goes to $GITHUB_ENV; project, branch and database names are not secret
+      # and are printed so a failed lookup says what it saw.
+      - name: Resolve the production database URL
+        if: inputs.operation == 'deploy'
+        env:
+          DATABASE_URL_SECRET: ${{ secrets.DATABASE_URL }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          NEON_BRANCH: ${{ vars.NEON_BRANCH }}
+          NEON_DATABASE: ${{ vars.NEON_DATABASE }}
+          NEON_ROLE: ${{ vars.NEON_ROLE }}
+          # Names this app's Neon project may carry, lowercase.
+          NEON_PROJECT_NAMES: "study-framework crapstudy crap-study studyframework study"
+        run: |
+          set -euo pipefail
+          if [ -n "$DATABASE_URL_SECRET" ]; then
+            echo "Using the DATABASE_URL environment secret."
+            {
+              echo "DATABASE_URL<<__DB_URL_EOF__"
+              echo "$DATABASE_URL_SECRET"
+              echo "__DB_URL_EOF__"
+            } >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -z "$NEON_API_KEY" ]; then
+            echo "::error::DATABASE_URL is empty and this repository cannot read the NEON_API_KEY org secret. Give the secret access to this repository (it is public, so 'private repositories' scope does not cover it)."
+            exit 1
+          fi
+          neon() {
+            curl -fsS --retry 3 --retry-all-errors \
+              -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" \
+              "https://console.neon.tech/api/v2$1"
+          }
+          projects="$(neon '/projects?limit=400')"
+          if [ "$(jq '.projects | length' <<<"$projects")" -eq 0 ]; then
+            # A personal key lists only personal projects; look in its organizations too.
+            for org in $(neon '/users/me/organizations' | jq -r '.organizations[].id'); do
+              projects="$(jq -s '{projects: (.[0].projects + .[1].projects)}' \
+                <(echo "$projects") <(neon "/projects?limit=400&org_id=$org"))"
+            done
+          fi
+          echo "Neon projects this key can see:"
+          jq -r '.projects[] | "  \(.id)  \(.name)"' <<<"$projects"
+          if [ -n "$NEON_PROJECT_ID" ]; then
+            project="$NEON_PROJECT_ID"
+          else
+            matches="$(jq -r --arg names "$NEON_PROJECT_NAMES" \
+              '($names | split(" ")) as $n | .projects[] | select((.name | ascii_downcase) as $p | $n | index($p)) | .id' <<<"$projects")"
+            if [ "$(grep -c . <<<"$matches" || true)" -ne 1 ]; then
+              echo "::error::Expected exactly one Neon project named one of: $NEON_PROJECT_NAMES. Found: ${matches:-none}. Set the repo variable NEON_PROJECT_ID, or create the database (a new Neon project is the owner's call)."
+              exit 1
+            fi
+            project="$matches"
+          fi
+          branches="$(neon "/projects/$project/branches")"
+          if [ -n "$NEON_BRANCH" ]; then
+            branch="$(jq -r --arg b "$NEON_BRANCH" '.branches[] | select(.name == $b or .id == $b) | .id' <<<"$branches")"
+          else
+            branch="$(jq -r '.branches[] | select(.default == true or .primary == true) | .id' <<<"$branches" | head -n1)"
+          fi
+          [ -n "$branch" ] || { echo "::error::No matching Neon branch in project $project."; exit 1; }
+          databases="$(neon "/projects/$project/branches/$branch/databases")"
+          echo "Databases on branch $branch: $(jq -r '[.databases[].name] | join(", ")' <<<"$databases")"
+          if [ -n "$NEON_DATABASE" ]; then
+            database="$NEON_DATABASE"
+          elif [ "$(jq '.databases | length' <<<"$databases")" -eq 1 ]; then
+            database="$(jq -r '.databases[0].name' <<<"$databases")"
+          else
+            echo "::error::More than one database on the branch; set the repo variable NEON_DATABASE."
+            exit 1
+          fi
+          role="${NEON_ROLE:-$(jq -r --arg d "$database" '.databases[] | select(.name == $d) | .owner_name' <<<"$databases")}"
+          url="$(neon "/projects/$project/connection_uri?branch_id=$branch&database_name=$database&role_name=$role&pooled=true" | jq -r '.uri')"
+          [ -n "$url" ] && [ "$url" != null ] || { echo "::error::Neon returned no connection string."; exit 1; }
+          echo "::add-mask::$url"
+          password="$(sed -E 's#^[a-z]+://[^:]+:([^@]+)@.*#\1#' <<<"$url")"
+          echo "::add-mask::$password"
+          echo "Resolved project $project, branch $branch, database $database, role $role."
+          {
+            echo "DATABASE_URL<<__DB_URL_EOF__"
+            echo "$url"
+            echo "__DB_URL_EOF__"
+          } >> "$GITHUB_ENV"
+
       - name: Apply database migrations
         if: inputs.operation == 'deploy'
         run: pnpm db:migrate:deploy
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      # The app reads DatabaseUrl and BetterAuthSecret from SST secrets.
+      # DatabaseUrl is set from the URL resolved above on every deploy, so it
+      # follows Neon. BetterAuthSecret is generated once if production has none
+      # (the first deploy) and never rotated here: rotating it signs everyone
+      # out. Values go to `sst secret set` on stdin and are never printed.
+      - name: Set the app's SST secrets
+        if: inputs.operation == 'deploy'
+        run: |
+          set -euo pipefail
+          printf '%s' "$DATABASE_URL" | pnpm exec sst secret set DatabaseUrl --stage production
+          names="$(pnpm exec sst secret list --stage production | sed -n 's/^\([A-Za-z0-9_]*\)=.*/\1/p')"
+          if ! grep -qx DatabaseUrl <<<"$names"; then
+            echo "::error::Could not read the secret names back from sst secret list; not touching BetterAuthSecret."
+            exit 1
+          fi
+          if grep -qx BetterAuthSecret <<<"$names"; then
+            echo "BetterAuthSecret is already set; leaving it."
+          else
+            echo "BetterAuthSecret is not set; generating one."
+            value="$(openssl rand -base64 48 | tr -d '\n')"
+            echo "::add-mask::$value"
+            printf '%s' "$value" | pnpm exec sst secret set BetterAuthSecret --stage production
+          fi
 
       - name: Deploy production
         if: inputs.operation == 'deploy'
@@ -89,6 +202,23 @@ jobs:
           # Unset (or anything but 'true'): sst.config.ts adds no custom domain.
           EDGE_CUSTOM_DOMAIN: ${{ vars.AWS_EDGE_DNS_CUTOVER }}
         run: pnpm aws:deploy
+
+      # The SST URL (CloudFront) answers before the custom domain cutover, so
+      # this checks the code that was just deployed, not the Worker.
+      - name: Check the deployed site answers
+        if: inputs.operation == 'deploy'
+        run: |
+          set -euo pipefail
+          url="$(jq -r '.url // empty' .sst/outputs.json)"
+          [ -n "$url" ] || { echo "::error::sst deploy wrote no url output"; exit 1; }
+          for i in 1 2 3 4 5 6; do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$url/" || true)"
+            echo "attempt $i: $url/ answered $code"
+            if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then exit 0; fi
+            sleep 20
+          done
+          echo "::error::$url/ did not answer with a 2xx or 3xx after a deploy"
+          exit 1
 
       # ---- AWS edge (CloudFront), only when AWS_EDGE_ENABLED == 'true' --------
       # Unset or anything else: none of the steps below run and this workflow
