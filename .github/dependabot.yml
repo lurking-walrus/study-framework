@@ -10,6 +10,12 @@ updates:
       - "kornsour"
     labels:
       - "dependencies"
+    ignore:
+      # Next 16.5 adds @next/safe-image-optimization, which breaks the OpenNext
+      # image optimizer bundle (study-framework#211, infra#21). Remove this once
+      # an OpenNext release supports it and a production deploy passes on 16.5.
+      - dependency-name: "next"
+        versions: [">=16.5.0"]
     groups:
       next:
         patterns:
