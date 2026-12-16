@@ -25,8 +25,7 @@ import { env } from "@/env";
 export type AiTier = "free" | "pro";
 
 export type AiGate =
-	| { allowed: true }
-	| { allowed: false; reason: "account-limit" | "global-cap"; message: string };
+	{ allowed: true } | { allowed: false; reason: "account-limit" | "global-cap"; message: string };
 
 /** Who a request's AI quota is charged to, and how much they get this month. */
 export interface QuotaSubject {

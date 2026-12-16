@@ -118,13 +118,7 @@ export interface Extraction {
 }
 
 export type DimensionKey =
-	| "design"
-	| "causation"
-	| "size"
-	| "measurement"
-	| "statistics"
-	| "robustness"
-	| "applicability";
+	"design" | "causation" | "size" | "measurement" | "statistics" | "robustness" | "applicability";
 
 export interface DimensionScore {
 	key: DimensionKey;
