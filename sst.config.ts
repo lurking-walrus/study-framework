@@ -38,7 +38,7 @@ export default $config({
 		// policy is widened. The boundary lives in Lurking Walrus
 		// (410536315347), where this app deploys. It is also what the scoped
 		// replacement for crapstudy-github-deploy's AdministratorAccess requires
-		// before it can create roles (Lurking-Walrus/.github-private#31,
+		// before it can create roles (Lurking-Walrus/gh-automation-private#31,
 		// docs/AWS-SST-PERMISSIONS-BOUNDARY.md there).
 		$transform(aws.iam.Role, (args) => {
 			args.permissionsBoundary = "arn:aws:iam::410536315347:policy/applications-workload-boundary";

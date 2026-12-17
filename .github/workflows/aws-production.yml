@@ -223,7 +223,7 @@ jobs:
       # ---- AWS edge (CloudFront), only when AWS_EDGE_ENABLED == 'true' --------
       # Unset or anything else: none of the steps below run and this workflow
       # is exactly what it was. infra/edge replaces the `crapstudy-edge`
-      # Cloudflare Worker (Lurking-Walrus/.github-private
+      # Cloudflare Worker (Lurking-Walrus/gh-automation-private
       # docs/CDN-DELIVERY-OPTIONS.md, 2026-11-29 record). Not routed through
       # the infra money gate: the gate cannot run the app-edge module yet (no
       # Cloudflare credential input, unpriced resource types), so `deploy`
@@ -242,11 +242,11 @@ jobs:
           tofu_version: 1.12.5
           tofu_wrapper: false
 
-      # .github-private is private and infra/edge pins its app-edge module by
+      # gh-automation-private is private and infra/edge pins its app-edge module by
       # commit, so `tofu init` needs read access to it. Needs the org's
       # automation GitHub App (AUTOMATION_APP_CLIENT_ID,
       # AUTOMATION_APP_PRIVATE_KEY).
-      - name: Create a read token for .github-private
+      - name: Create a read token for gh-automation-private
         id: module-token
         if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation != 'verify'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
