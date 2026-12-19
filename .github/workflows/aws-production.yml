@@ -55,6 +55,12 @@ jobs:
         if: inputs.operation != 'verify'
         run: pnpm install --frozen-lockfile
 
+      # Each step that runs SST, a migration, OpenTofu or an AWS write goes
+      # through scripts/guard-deploy-log.sh, which withholds and fails on
+      # output carrying a Lambda environment, a secret value or a private key.
+      # This repository is public, so its Actions logs are too
+      # (lurking-walrus/infra#31). Checked on every pull request by
+      # deploy-guards.yml.
       - name: Preview production infrastructure
         if: inputs.operation == 'diff'
         env:
@@ -64,7 +70,7 @@ jobs:
           CLOUDFLARE_DEFAULT_ACCOUNT_ID: ${{ vars.CLOUDFLARE_DEFAULT_ACCOUNT_ID }}
           # Unset (or anything but 'true'): sst.config.ts adds no custom domain.
           EDGE_CUSTOM_DOMAIN: ${{ vars.AWS_EDGE_DNS_CUTOVER }}
-        run: pnpm aws:diff
+        run: ./scripts/guard-deploy-log.sh pnpm aws:diff
 
       # Migrations run as their own step, before `sst deploy`/`sst diff` ever
       # touch the app build. `sst diff` and `sst deploy` both build the Next.js
@@ -166,7 +172,7 @@ jobs:
 
       - name: Apply database migrations
         if: inputs.operation == 'deploy'
-        run: pnpm db:migrate:deploy
+        run: ./scripts/guard-deploy-log.sh pnpm db:migrate:deploy
 
       # The app reads DatabaseUrl and BetterAuthSecret from SST secrets.
       # DatabaseUrl is set from the URL resolved above on every deploy, so it
@@ -177,7 +183,7 @@ jobs:
         if: inputs.operation == 'deploy'
         run: |
           set -euo pipefail
-          printf '%s' "$DATABASE_URL" | pnpm exec sst secret set DatabaseUrl --stage production
+          printf '%s' "$DATABASE_URL" | ./scripts/guard-deploy-log.sh pnpm exec sst secret set DatabaseUrl --stage production
           names="$(pnpm exec sst secret list --stage production | sed -n 's/^\([A-Za-z0-9_]*\)=.*/\1/p')"
           if ! grep -qx DatabaseUrl <<<"$names"; then
             echo "::error::Could not read the secret names back from sst secret list; not touching BetterAuthSecret."
@@ -189,7 +195,7 @@ jobs:
             echo "BetterAuthSecret is not set; generating one."
             value="$(openssl rand -base64 48 | tr -d '\n')"
             echo "::add-mask::$value"
-            printf '%s' "$value" | pnpm exec sst secret set BetterAuthSecret --stage production
+            printf '%s' "$value" | ./scripts/guard-deploy-log.sh pnpm exec sst secret set BetterAuthSecret --stage production
           fi
 
       - name: Deploy production
@@ -201,7 +207,7 @@ jobs:
           CLOUDFLARE_DEFAULT_ACCOUNT_ID: ${{ vars.CLOUDFLARE_DEFAULT_ACCOUNT_ID }}
           # Unset (or anything but 'true'): sst.config.ts adds no custom domain.
           EDGE_CUSTOM_DOMAIN: ${{ vars.AWS_EDGE_DNS_CUTOVER }}
-        run: pnpm aws:deploy
+        run: ./scripts/guard-deploy-log.sh pnpm aws:deploy
 
       # The SST URL (CloudFront) answers before the custom domain cutover, so
       # this checks the code that was just deployed, not the Worker.
@@ -276,9 +282,9 @@ jobs:
           TF_VAR_dns_cutover: ${{ vars.AWS_EDGE_DNS_CUTOVER == 'true' }}
         run: |
           tofu init -input=false
-          tofu plan -input=false -out=tfplan
+          ../../scripts/guard-deploy-log.sh tofu plan -input=false -out=tfplan
           if [ "$OPERATION" = deploy ]; then
-            tofu apply -input=false tfplan
+            ../../scripts/guard-deploy-log.sh tofu apply -input=false tfplan
           fi
 
       # Hashed build output first: a year, immutable, and no --delete (a page
@@ -289,10 +295,10 @@ jobs:
         if: vars.AWS_EDGE_ENABLED == 'true' && inputs.operation == 'deploy'
         run: |
           bucket="$(tofu -chdir=infra/edge output -raw assets_bucket_name)"
-          aws s3 sync .open-next/assets "s3://${bucket}" --only-show-errors \
+          ./scripts/guard-deploy-log.sh aws s3 sync .open-next/assets "s3://${bucket}" --only-show-errors \
             --exclude '*' --include '_next/static/*' \
             --cache-control 'public, max-age=31536000, immutable'
-          aws s3 sync .open-next/assets "s3://${bucket}" --only-show-errors \
+          ./scripts/guard-deploy-log.sh aws s3 sync .open-next/assets "s3://${bucket}" --only-show-errors \
             --exclude '_next/static/*' --delete \
             --cache-control 'public, max-age=0, s-maxage=300, must-revalidate'
 
@@ -306,5 +312,5 @@ jobs:
           mapfile -t paths < <(tofu -chdir=infra/edge output -json asset_path_patterns \
             | jq -r '.[] | select(. != "/_next/static/*")')
           if [ "${#paths[@]}" -gt 0 ]; then
-            aws cloudfront create-invalidation --distribution-id "$dist" --paths "${paths[@]}"
+            ./scripts/guard-deploy-log.sh aws cloudfront create-invalidation --distribution-id "$dist" --paths "${paths[@]}"
           fi
